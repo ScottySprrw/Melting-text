@@ -3,342 +3,506 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Enhanced Melting Text</title>
+    <title>Melting Text</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://threejs.org/examples/js/loaders/FontLoader.js"></script>
-    <script src="https://threejs.org/examples/js/geometries/TextGeometry.js"></script>
     <style>
-        :root {
-            --text-color: #2a4d69;
-            --drip-color: #4b86b4;
-            --puddle-color: #63ace5;
-            --background: #0a0a2a;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
-            margin: 0;
             overflow: hidden;
-            background-color: var(--background);
-            font-family: Arial, sans-serif;
+            background: #000;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: #fff;
         }
 
-        .puddle-container {
+        #canvas-container { position: fixed; inset: 0; }
+
+        /* ── Control Panel ── */
+        #panel {
             position: fixed;
-            bottom: 0;
-            width: 100%;
-            display: flex;
-            justify-content: center;
-            z-index: 1;
-            pointer-events: none;
+            top: 20px;
+            right: 20px;
+            width: 220px;
+            background: rgba(0,0,0,0.75);
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 12px;
+            padding: 16px;
+            backdrop-filter: blur(10px);
+            z-index: 10;
+            transition: opacity 0.3s;
         }
+        #panel h2 { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: #aaa; margin-bottom: 14px; }
 
-        .puddle {
-            background: var(--puddle-color);
-            height: 0;
-            width: 0;
+        .control { margin-bottom: 12px; }
+        .control label { display: block; font-size: 11px; color: #888; margin-bottom: 4px; }
+        .control input[type=range] {
+            width: 100%; accent-color: var(--accent, #00ffff);
+            height: 4px; cursor: pointer;
+        }
+        .control input[type=text] {
+            width: 100%; background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 6px; padding: 5px 8px;
+            color: #fff; font-size: 13px; outline: none;
+        }
+        .control input[type=text]:focus { border-color: rgba(255,255,255,0.5); }
+
+        .themes { display: flex; gap: 6px; flex-wrap: wrap; }
+        .theme-btn {
+            width: 28px; height: 28px; border-radius: 50%;
+            border: 2px solid transparent; cursor: pointer;
+            transition: transform 0.2s, border-color 0.2s;
+        }
+        .theme-btn:hover { transform: scale(1.15); }
+        .theme-btn.active { border-color: #fff; }
+
+        .btn {
+            width: 100%; padding: 8px; border: none;
+            border-radius: 7px; cursor: pointer; font-size: 12px;
+            font-weight: 600; letter-spacing: 1px; text-transform: uppercase;
+            background: rgba(255,255,255,0.12); color: #fff;
+            transition: background 0.2s;
+            margin-top: 4px;
+        }
+        .btn:hover { background: rgba(255,255,255,0.22); }
+
+        /* ── Puddle ── */
+        #puddle-wrap {
+            position: fixed; bottom: 0; left: 0; right: 0;
+            display: flex; justify-content: center;
+            pointer-events: none; z-index: 5;
+        }
+        #puddle {
+            width: 0; height: 0;
             border-radius: 50% 50% 0 0;
-            opacity: 0.8;
-            transition: all 0.8s ease-out;
-            cursor: pointer;
-            pointer-events: auto;
+            opacity: 0.85;
+            transition: width 0.6s ease-out, height 0.4s ease-out;
         }
 
-        .puddle.active {
-            height: 40px;
-            width: 300px;
-        }
-
-        #resetButton {
-            position: fixed;
-            bottom: 20px;
-            left: 50%;
+        /* ── Instructions ── */
+        #hint {
+            position: fixed; bottom: 24px; left: 50%;
             transform: translateX(-50%);
-            padding: 10px 20px;
-            background: var(--text-color);
-            color: white;
-            border: none;
-            border-radius: 5px;
-            cursor: pointer;
-            z-index: 2;
-            opacity: 0;
-            transition: opacity 0.3s ease;
+            font-size: 12px; color: rgba(255,255,255,0.35);
+            pointer-events: none; letter-spacing: 1px;
+            transition: opacity 1s;
         }
 
-        #resetButton.visible {
-            opacity: 1;
+        /* ── FPS / info ── */
+        #fps {
+            position: fixed; bottom: 6px; left: 10px;
+            font-size: 10px; color: rgba(255,255,255,0.2);
         }
     </style>
 </head>
 <body>
-    <div class="puddle-container">
-        <div class="puddle" id="textPuddle"></div>
+
+<div id="canvas-container"></div>
+
+<div id="panel">
+    <h2>Controls</h2>
+
+    <div class="control">
+        <label>Text</label>
+        <input type="text" id="textInput" value="scotts app" maxlength="16" placeholder="Type something…">
     </div>
-    <button id="resetButton">Reset Text</button>
-    <script>
-        let scene, camera, renderer, textMesh, raycaster, mouse;
-        let originalVertices = null;
-        let drips = [];
-        let puddleSize = 0;
-        const TEXT = "scotts app";
-        
-        class Drip {
-            constructor(startPosition, color) {
-                const geometry = new THREE.SphereGeometry(0.02, 8, 8);
-                const material = new THREE.MeshPhongMaterial({
-                    color: color,
-                    emissive: 0x006666,
-                    shininess: 100,
-                    transparent: true,
-                    opacity: 0.9
-                });
-                
-                this.mesh = new THREE.Mesh(geometry, material);
-                this.mesh.position.copy(startPosition);
-                this.velocity = new THREE.Vector3(0, 0, 0);
-                this.acceleration = new THREE.Vector3(0, -0.01, 0);
-                this.trail = [];
-                this.createTrail();
-                this.lifetime = 0;
-                this.maxLifetime = 200;
-                
-                scene.add(this.mesh);
-            }
 
-            createTrail() {
-                const trailGeometry = new THREE.BufferGeometry();
-                const positions = new Float32Array(30 * 3);
-                trailGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                
-                const trailMaterial = new THREE.LineBasicMaterial({
-                    color: 0x00ffff,
-                    transparent: true,
-                    opacity: 0.5
-                });
-                
-                this.trailLine = new THREE.Line(trailGeometry, trailMaterial);
-                scene.add(this.trailLine);
-            }
+    <div class="control">
+        <label>Heat radius</label>
+        <input type="range" id="heatSlider" min="0.05" max="0.6" step="0.01" value="0.18">
+    </div>
 
-            update() {
-                this.lifetime++;
-                
-                // Update velocity with air resistance
-                this.velocity.add(this.acceleration);
-                this.velocity.multiplyScalar(0.99); // Air resistance
-                
-                // Add random forces for more realistic movement
-                this.velocity.x += (Math.random() - 0.5) * 0.001;
-                this.velocity.z += (Math.random() - 0.5) * 0.001;
-                
-                this.mesh.position.add(this.velocity);
+    <div class="control">
+        <label>Melt speed</label>
+        <input type="range" id="speedSlider" min="1" max="20" step="1" value="7">
+    </div>
 
-                // Update trail with interpolation
-                this.trail.unshift(this.mesh.position.clone());
-                if (this.trail.length > 10) {
-                    this.trail.pop();
-                }
+    <div class="control">
+        <label>Color theme</label>
+        <div class="themes" id="themes"></div>
+    </div>
 
-                const positions = this.trailLine.geometry.attributes.position.array;
-                for (let i = 0; i < this.trail.length; i++) {
-                    const point = this.trail[i];
-                    positions[i * 3] = point.x;
-                    positions[i * 3 + 1] = point.y;
-                    positions[i * 3 + 2] = point.z;
-                }
-                
-                // Fade out trail towards the end
-                const opacity = Math.max(0, 1 - this.lifetime / this.maxLifetime);
-                this.trailLine.material.opacity = opacity * 0.5;
-                this.mesh.material.opacity = opacity * 0.9;
-                
-                this.trailLine.geometry.attributes.position.needsUpdate = true;
+    <button class="btn" id="resetBtn">↺ Reset</button>
+    <button class="btn" id="explodeBtn">💥 Explode</button>
+</div>
 
-                // Update puddle size when drip hits bottom
-                if (this.mesh.position.y < -2) {
-                    updatePuddle(0.1);
-                }
+<div id="puddle-wrap"><div id="puddle"></div></div>
+<div id="hint">Hover over the text to melt it</div>
+<div id="fps"></div>
 
-                return this.lifetime < this.maxLifetime && this.mesh.position.y > -3;
-            }
+<script>
+// ─── Themes ────────────────────────────────────────────────────────────────
+const THEMES = [
+    { name: 'Cyan',    text: 0x00ffff, emissive: 0x005555, drip: 0x00ffff, puddle: '#00bbcc', bg: 0x020212 },
+    { name: 'Lava',    text: 0xff4400, emissive: 0x441100, drip: 0xff6600, puddle: '#cc3300', bg: 0x120200 },
+    { name: 'Neon',    text: 0xff00ff, emissive: 0x440044, drip: 0xff44ff, puddle: '#cc00cc', bg: 0x0d000d },
+    { name: 'Gold',    text: 0xffcc00, emissive: 0x442200, drip: 0xffaa00, puddle: '#cc9900', bg: 0x110800 },
+    { name: 'Matrix',  text: 0x00ff44, emissive: 0x003311, drip: 0x00ff88, puddle: '#00aa33', bg: 0x001100 },
+    { name: 'Ice',     text: 0xaaddff, emissive: 0x112244, drip: 0x88ccff, puddle: '#4488bb', bg: 0x05101a },
+];
 
-            remove() {
-                scene.remove(this.mesh);
-                scene.remove(this.trailLine);
-            }
+let theme = THEMES[0];
+
+// ─── Three.js globals ──────────────────────────────────────────────────────
+let scene, camera, renderer, textMesh;
+let originalVertices = null;
+let drips = [];
+let particles = [];
+let puddleVolume = 0;
+let mouse = new THREE.Vector2(-99, -99);
+let raycaster = new THREE.Raycaster();
+let font = null;
+const TEXT_DEFAULT = 'scotts app';
+let currentText = TEXT_DEFAULT;
+
+// ─── Sliders ───────────────────────────────────────────────────────────────
+let heatRadius = 0.18;
+let meltSpeed  = 7;
+
+document.getElementById('heatSlider').addEventListener('input', e => heatRadius = parseFloat(e.target.value));
+document.getElementById('speedSlider').addEventListener('input', e => meltSpeed  = parseInt(e.target.value));
+document.getElementById('textInput').addEventListener('change', e => {
+    currentText = e.target.value.trim() || TEXT_DEFAULT;
+    rebuildText();
+});
+document.getElementById('resetBtn').addEventListener('click', resetText);
+document.getElementById('explodeBtn').addEventListener('click', explodeText);
+
+// ─── Theme buttons ─────────────────────────────────────────────────────────
+const themesEl = document.getElementById('themes');
+THEMES.forEach((t, i) => {
+    const btn = document.createElement('div');
+    btn.className = 'theme-btn' + (i === 0 ? ' active' : '');
+    btn.title = t.name;
+    btn.style.background = t.puddle;
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.theme-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyTheme(t);
+    });
+    themesEl.appendChild(btn);
+});
+
+function applyTheme(t) {
+    theme = t;
+    scene.background = new THREE.Color(t.bg);
+    document.getElementById('puddle').style.background = t.puddle;
+    if (textMesh) {
+        textMesh.material.color.setHex(t.text);
+        textMesh.material.emissive.setHex(t.emissive);
+    }
+    // Re-tint point light
+    pointLight.color.setHex(t.text);
+}
+
+// ─── Init ──────────────────────────────────────────────────────────────────
+let pointLight;
+function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(theme.bg);
+    scene.fog = new THREE.FogExp2(theme.bg, 0.08);
+
+    camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 5);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(devicePixelRatio);
+    renderer.setSize(innerWidth, innerHeight);
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+    const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+    dir.position.set(2, 4, 3);
+    scene.add(dir);
+
+    pointLight = new THREE.PointLight(theme.text, 1.5, 8);
+    pointLight.position.set(0, 0.5, 2);
+    scene.add(pointLight);
+
+    // Subtle background particles (stars)
+    addStars();
+
+    loadFont();
+
+    window.addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+    });
+    window.addEventListener('mousemove', e => {
+        mouse.x =  (e.clientX / innerWidth)  * 2 - 1;
+        mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+        document.getElementById('hint').style.opacity = '0';
+    });
+}
+
+// ─── Stars ─────────────────────────────────────────────────────────────────
+function addStars() {
+    const geo = new THREE.BufferGeometry();
+    const count = 800;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+        pos[i*3]   = (Math.random() - 0.5) * 40;
+        pos[i*3+1] = (Math.random() - 0.5) * 40;
+        pos[i*3+2] = (Math.random() - 0.5) * 30 - 5;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.04, transparent: true, opacity: 0.5 });
+    scene.add(new THREE.Points(geo, mat));
+}
+
+// ─── Font / Text ───────────────────────────────────────────────────────────
+function loadFont() {
+    const loader = new THREE.FontLoader();
+    loader.load('https://threejs.org/examples/fonts/helvetiker_bold.typeface.json', f => {
+        font = f;
+        buildText(currentText);
+    });
+}
+
+function buildText(str) {
+    if (!font) return;
+    const geo = new THREE.TextGeometry(str, {
+        font,
+        size: str.length > 10 ? 0.38 : 0.5,
+        height: 0.18,
+        curveSegments: 10,
+        bevelEnabled: true,
+        bevelThickness: 0.025,
+        bevelSize: 0.015,
+        bevelSegments: 4,
+    });
+    geo.computeBoundingBox();
+    geo.center();
+
+    const mat = new THREE.MeshPhongMaterial({
+        color: theme.text,
+        emissive: theme.emissive,
+        shininess: 120,
+        specular: 0x888888,
+    });
+
+    if (textMesh) scene.remove(textMesh);
+    textMesh = new THREE.Mesh(geo, mat);
+    scene.add(textMesh);
+    originalVertices = Float32Array.from(geo.attributes.position.array);
+}
+
+function rebuildText() {
+    clearDrips();
+    puddleVolume = 0;
+    updatePuddleDOM();
+    buildText(currentText);
+}
+
+// ─── Drip class ────────────────────────────────────────────────────────────
+class Drip {
+    constructor(pos) {
+        const size = 0.015 + Math.random() * 0.025;
+        const geo  = new THREE.SphereGeometry(size, 7, 7);
+        const mat  = new THREE.MeshPhongMaterial({
+            color: theme.drip, emissive: theme.emissive,
+            shininess: 120, transparent: true, opacity: 0.9,
+        });
+        this.mesh = new THREE.Mesh(geo, mat);
+        this.mesh.position.copy(pos);
+
+        this.vel = new THREE.Vector3(
+            (Math.random() - 0.5) * 0.008,
+            -0.005 - Math.random() * 0.01,
+            (Math.random() - 0.5) * 0.004,
+        );
+        this.acc   = new THREE.Vector3(0, -0.004, 0);
+        this.age   = 0;
+        this.maxAge = 120 + Math.random() * 80;
+
+        // Trail
+        const tGeo = new THREE.BufferGeometry();
+        const tPos = new Float32Array(12 * 3);
+        tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+        const tMat = new THREE.LineBasicMaterial({ color: theme.drip, transparent: true, opacity: 0.4 });
+        this.trail     = new THREE.Line(tGeo, tMat);
+        this.trailPts  = [];
+
+        scene.add(this.mesh);
+        scene.add(this.trail);
+    }
+
+    update() {
+        this.age++;
+        this.vel.add(this.acc);
+        this.vel.multiplyScalar(0.985);
+        this.vel.x += (Math.random() - 0.5) * 0.0008;
+        this.mesh.position.add(this.vel);
+
+        this.trailPts.unshift(this.mesh.position.clone());
+        if (this.trailPts.length > 12) this.trailPts.pop();
+
+        const arr = this.trail.geometry.attributes.position.array;
+        this.trailPts.forEach((p, i) => { arr[i*3]=p.x; arr[i*3+1]=p.y; arr[i*3+2]=p.z; });
+        this.trail.geometry.attributes.position.needsUpdate = true;
+
+        const t = 1 - this.age / this.maxAge;
+        this.mesh.material.opacity  = t * 0.9;
+        this.trail.material.opacity = t * 0.35;
+
+        if (this.mesh.position.y < -2.5) updatePuddleDOM(0.08);
+
+        return this.age < this.maxAge && this.mesh.position.y > -3.5;
+    }
+
+    dispose() {
+        scene.remove(this.mesh);
+        scene.remove(this.trail);
+    }
+}
+
+// ─── Particle burst ────────────────────────────────────────────────────────
+class Particle {
+    constructor(pos) {
+        const geo = new THREE.BufferGeometry();
+        const arr = new Float32Array(3);
+        geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        const mat = new THREE.PointsMaterial({ color: theme.text, size: 0.04, transparent: true, opacity: 1 });
+        this.pts = new THREE.Points(geo, mat);
+        this.pts.position.copy(pos);
+        this.vel = new THREE.Vector3(
+            (Math.random() - 0.5) * 0.12,
+            0.05 + Math.random() * 0.12,
+            (Math.random() - 0.5) * 0.12,
+        );
+        this.age = 0;
+        this.maxAge = 50 + Math.random() * 40;
+        scene.add(this.pts);
+    }
+    update() {
+        this.age++;
+        this.vel.y -= 0.003;
+        this.pts.position.add(this.vel);
+        this.pts.material.opacity = 1 - this.age / this.maxAge;
+        return this.age < this.maxAge;
+    }
+    dispose() { scene.remove(this.pts); }
+}
+
+// ─── Melt logic ────────────────────────────────────────────────────────────
+function melt() {
+    if (!textMesh) return;
+
+    raycaster.setFromCamera(mouse, camera);
+    const hits = raycaster.intersectObject(textMesh);
+    if (!hits.length) return;
+
+    const pt  = hits[0].point;
+    const pos = textMesh.geometry.attributes.position;
+    const inv = textMesh.matrixWorld.clone().invert();
+    const localPt = pt.clone().applyMatrix4(inv);
+
+    // Pulse light to hit point
+    pointLight.position.lerp(new THREE.Vector3(pt.x, pt.y, pt.z + 1), 0.15);
+
+    let dripChance = 0.0;
+
+    for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+        const dx = vx - localPt.x, dy = vy - localPt.y, dz = vz - localPt.z;
+        const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+        if (dist < heatRadius) {
+            const heat = (1 - dist / heatRadius) ** 2;
+            const drop = (meltSpeed * 0.001) * heat;
+            pos.setY(i, vy - drop);
+            pos.setX(i, vx + (Math.random() - 0.5) * 0.0008 * heat);
+            dripChance += heat * 0.002;
         }
+    }
+    pos.needsUpdate = true;
+    textMesh.geometry.computeVertexNormals();
 
-        function init() {
-            scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x0a0a2a);
+    if (Math.random() < Math.min(dripChance, 0.35)) {
+        drips.push(new Drip(pt));
+    }
+}
 
-            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-            camera.position.z = 5;
+// ─── Explode ───────────────────────────────────────────────────────────────
+function explodeText() {
+    if (!textMesh) return;
+    const pos = textMesh.geometry.attributes.position;
+    const wm  = textMesh.matrixWorld;
 
-            renderer = new THREE.WebGLRenderer({ antialias: true });
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            document.body.appendChild(renderer.domElement);
+    // Spawn burst particles from sampled vertices
+    for (let i = 0; i < pos.count; i += 4) {
+        const wp = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(wm);
+        particles.push(new Particle(wp));
+        // Also scatter vertex
+        pos.setY(i, pos.getY(i) - Math.random() * 0.6);
+        pos.setX(i, pos.getX(i) + (Math.random() - 0.5) * 0.4);
+    }
+    pos.needsUpdate = true;
+    updatePuddleDOM(15);
+}
 
-            raycaster = new THREE.Raycaster();
-            mouse = new THREE.Vector2();
+// ─── Reset ─────────────────────────────────────────────────────────────────
+function resetText() {
+    if (!textMesh || !originalVertices) return;
+    const pos = textMesh.geometry.attributes.position;
+    pos.array.set(originalVertices);
+    pos.needsUpdate = true;
+    textMesh.geometry.computeVertexNormals();
+    clearDrips();
+    puddleVolume = 0;
+    updatePuddleDOM();
+    document.getElementById('hint').style.opacity = '1';
+}
 
-            // Enhanced lighting setup
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
-            scene.add(ambientLight);
+function clearDrips() {
+    drips.forEach(d => d.dispose());
+    drips = [];
+    particles.forEach(p => p.dispose());
+    particles = [];
+}
 
-            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-            directionalLight.position.set(1, 1, 1);
-            scene.add(directionalLight);
+// ─── Puddle DOM ────────────────────────────────────────────────────────────
+function updatePuddleDOM(add = 0) {
+    puddleVolume = Math.max(0, puddleVolume + add);
+    const w = Math.min(500, puddleVolume * 14);
+    const h = Math.min(55, puddleVolume * 1.8);
+    const el = document.getElementById('puddle');
+    el.style.width  = w + 'px';
+    el.style.height = h + 'px';
+    el.style.background = theme.puddle;
+}
 
-            // Add point light for better highlights
-            const pointLight = new THREE.PointLight(0x00ffff, 0.5);
-            pointLight.position.set(0, 0, 2);
-            scene.add(pointLight);
+// ─── FPS counter ───────────────────────────────────────────────────────────
+let lastTime = performance.now(), frames = 0;
+function tickFPS() {
+    frames++;
+    const now = performance.now();
+    if (now - lastTime >= 1000) {
+        document.getElementById('fps').textContent = frames + ' fps';
+        frames = 0; lastTime = now;
+    }
+}
 
-            loadText();
+// ─── Animate ───────────────────────────────────────────────────────────────
+function animate() {
+    requestAnimationFrame(animate);
+    tickFPS();
 
-            window.addEventListener('resize', onWindowResize, false);
-            window.addEventListener('mousemove', onMouseMove, false);
-            document.getElementById('textPuddle').addEventListener('click', resetText);
-            document.getElementById('resetButton').addEventListener('click', resetText);
-        }
+    melt();
 
-        function loadText() {
-            const loader = new THREE.FontLoader();
-            loader.load('https://threejs.org/examples/fonts/helvetiker_bold.typeface.json', function(font) {
-                const textGeometry = new THREE.TextGeometry(TEXT, {
-                    font: font,
-                    size: 0.5,
-                    height: 0.2,
-                    curveSegments: 12,
-                    bevelEnabled: true,
-                    bevelThickness: 0.03,
-                    bevelSize: 0.02,
-                    bevelOffset: 0,
-                    bevelSegments: 5
-                });
+    drips = drips.filter(d => { const ok = d.update(); if (!ok) d.dispose(); return ok; });
+    particles = particles.filter(p => { const ok = p.update(); if (!ok) p.dispose(); return ok; });
 
-                textGeometry.computeBoundingBox();
-                textGeometry.center();
+    // Gently pulse point light intensity
+    pointLight.intensity = 1.2 + Math.sin(performance.now() * 0.003) * 0.4;
 
-                const textMaterial = new THREE.MeshPhongMaterial({
-                    color: 0x00ffff,
-                    emissive: 0x006666,
-                    shininess: 100
-                });
+    renderer.render(scene, camera);
+}
 
-                textMesh = new THREE.Mesh(textGeometry, textMaterial);
-                scene.add(textMesh);
-
-                // Store original vertices for reset
-                originalVertices = Array.from(textGeometry.attributes.position.array);
-            });
-        }
-
-        function onMouseMove(event) {
-            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
-            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
-        }
-
-        function onWindowResize() {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
-        }
-
-        function updatePuddle(amount) {
-            puddleSize += amount;
-            const puddle = document.getElementById('textPuddle');
-            puddle.classList.add('active');
-            puddle.style.width = Math.min(300, puddleSize * 1000) + 'px';
-            
-            // Show reset button when puddle starts forming
-            if (puddleSize > 0) {
-                document.getElementById('resetButton').classList.add('visible');
-            }
-        }
-
-        function resetText() {
-            if (!textMesh || !originalVertices) return;
-
-            // Reset text geometry
-            const position = textMesh.geometry.attributes.position;
-            for (let i = 0; i < position.array.length; i++) {
-                position.array[i] = originalVertices[i];
-            }
-            position.needsUpdate = true;
-
-            // Clear all drips
-            drips.forEach(drip => drip.remove());
-            drips = [];
-
-            // Reset puddle
-            puddleSize = 0;
-            const puddle = document.getElementById('textPuddle');
-            puddle.style.width = '0';
-            puddle.classList.remove('active');
-            
-            // Hide reset button
-            document.getElementById('resetButton').classList.remove('visible');
-        }
-
-        function melt() {
-            if (!textMesh) return;
-
-            raycaster.setFromCamera(mouse, camera);
-            const intersects = raycaster.intersectObject(textMesh);
-
-            if (intersects.length > 0) {
-                const point = intersects[0].point;
-                
-                // Create drips with varying sizes
-                if (Math.random() < 0.3) {
-                    drips.push(new Drip(point, 0x00ffff));
-                }
-
-                // Enhanced melting effect
-                const position = textMesh.geometry.attributes.position;
-                const heatRadius = 0.15;
-                
-                for (let i = 0; i < position.count; i++) {
-                    const vertex = new THREE.Vector3();
-                    vertex.fromBufferAttribute(position, i);
-                    vertex.applyMatrix4(textMesh.matrixWorld);
-                    
-                    const dist = vertex.distanceTo(point);
-                    if (dist < heatRadius) {
-                        const heat = Math.pow(1 - dist / heatRadius, 2); // Quadratic falloff
-                        vertex.y -= 0.005 * heat;
-                        
-                        // Add horizontal spread
-                        vertex.x += (Math.random() - 0.5) * 0.001 * heat;
-                        
-                        // Update vertex position
-                        vertex.applyMatrix4(textMesh.matrixWorld.invert());
-                        position.setXYZ(i, vertex.x, vertex.y, vertex.z);
-                    }
-                }
-                position.needsUpdate = true;
-            }
-        }
-
-        function animate() {
-            requestAnimationFrame(animate);
-            
-            // Update and remove drips
-            drips = drips.filter(drip => {
-                const shouldKeep = drip.update();
-                if (!shouldKeep) {
-                    drip.remove();
-                }
-                return shouldKeep;
-            });
-
-            melt();
-            renderer.render(scene, camera);
-        }
-
-        init();
-        animate();
-    </script>
+init();
+animate();
+</script>
 </body>
-</html> 
+</html>
